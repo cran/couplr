@@ -21,6 +21,7 @@ cardinality_match(
   sigma = NULL,
   max_distance = Inf,
   calipers = NULL,
+  block_id = NULL,
   left_id = NULL,
   right_id = NULL,
   time_limit = 30,
@@ -89,14 +90,18 @@ automatically (default: FALSE).}
 data frames: a matching variable or another one, such as a propensity
 score.}
 
+\item{block_id}{Name of a grouping column in both data frames, such as a
+site or a stratum. Pairs form only between units of the same group; the
+restriction enters every engine as a forbidden pair, like a caliper.}
+
 \item{left_id, right_id}{Name of the id column on each side. When absent, ids
 come from an \code{id} column, from row names, or are synthesized.}
 
-\item{time_limit}{Seconds the search may run (default: 30). A search that
-stops on the clock returns a result that depends on the speed of the
-machine. Set \code{time_limit = Inf} and bound the search with \code{node_limit}
-to control the amount of search independently of machine speed.
-Floating-point ties can change the search order across platforms.}
+\item{time_limit}{Seconds the search may run (default: 30), counted from
+its first solve. Building the network before it and pairing the returned
+sample after it come on top. A search that stops on the clock returns a
+result that depends on the speed of the machine. Set \code{time_limit = Inf} and bound the search with \code{node_limit}
+to control the amount of search independently of machine speed.}
 
 \item{node_limit}{Branch-and-bound nodes the search may open, counted over
 all of its stages (default: 500).}

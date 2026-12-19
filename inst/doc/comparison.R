@@ -177,38 +177,38 @@ if (requireNamespace("optmatch", quietly = TRUE)) {
 }
 
 ## ----eval = requireNamespace("designmatch", quietly = TRUE)-------------------
-# if (requireNamespace("designmatch", quietly = TRUE)) {
-#   library(designmatch)
-# 
-#   # Prepare data for designmatch
-#   t_ind <- combined$treated
-# 
-#   # Distance matrix (Mahalanobis)
-#   X <- as.matrix(combined[, vars])
-#   dist_mat_dm <- distmat(t_ind, X)
-# 
-#   # Balance constraints: mean differences
-#   mom <- list(
-#     covs = X,
-#     tols = rep(0.1, ncol(X))  # Tolerance for standardized difference
-#   )
-# 
-#   # Solve with balance constraints
-#   tryCatch({
-#     m_dm <- bmatch(
-#       t_ind = t_ind,
-#       dist_mat = dist_mat_dm,
-#       mom = mom,
-#       solver = list(name = "glpk", approximate = 1)
-#     )
-# 
-#     cat("designmatch (balance-constrained matching):\n")
-#     cat("  Matched pairs:", sum(m_dm$t_id > 0), "\n")
-#   }, error = function(e) {
-#     cat("designmatch: Balance constraints may be infeasible\n")
-#     cat("  Try relaxing tolerances or reducing constraint count\n")
-#   })
-# }
+if (requireNamespace("designmatch", quietly = TRUE)) {
+  library(designmatch)
+
+  # Prepare data for designmatch
+  t_ind <- combined$treated
+
+  # Distance matrix (Mahalanobis)
+  X <- as.matrix(combined[, vars])
+  dist_mat_dm <- distmat(t_ind, X)
+
+  # Balance constraints: mean differences
+  mom <- list(
+    covs = X,
+    tols = rep(0.1, ncol(X))  # Tolerance for standardized difference
+  )
+
+  # Solve with balance constraints
+  tryCatch({
+    m_dm <- bmatch(
+      t_ind = t_ind,
+      dist_mat = dist_mat_dm,
+      mom = mom,
+      solver = list(name = "glpk", approximate = 1)
+    )
+
+    cat("designmatch (balance-constrained matching):\n")
+    cat("  Matched pairs:", sum(m_dm$t_id > 0), "\n")
+  }, error = function(e) {
+    cat("designmatch: Balance constraints may be infeasible\n")
+    cat("  Try relaxing tolerances or reducing constraint count\n")
+  })
+}
 
 ## -----------------------------------------------------------------------------
 # couplr: Optimize distance, then check balance

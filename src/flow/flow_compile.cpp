@@ -132,7 +132,7 @@ public:
         FlowProblem prob;
         prob.n_nodes = static_cast<int32_t>(supply_.size());
         prob.supply  = std::move(supply_);
-        prob.arcs    = std::move(arcs_);
+        prob.explicit_arcs = std::move(arcs_);
         prob.blocks  = std::move(blocks_);
         return prob;
     }
@@ -285,8 +285,10 @@ CompiledDesign compile_k_cardinality(const CostOracle&                      cost
 // disjoint stars covering every unit, so the arcs it uses are an edge cover of
 // the admissible pairs: every unit meets at least one chosen arc. Conversely an
 // inclusion-minimal edge cover has no path of three arcs, so each of its
-// components is a star, and with non-negative distances a cheapest cover is
-// minimal. Minimising the total distance over edge covers is therefore exactly
+// components is a star, and with non-negative distances dropping an arc whose
+// two ends are both met by other arcs never raises the cost, so some cheapest
+// cover is minimal and the reader reaches one from any cheapest cover.
+// Minimising the total distance over edge covers is therefore exactly
 // minimising it over full matchings.
 //
 // As a flow that is a lower bound of one on both sides, a unit capacity on each
@@ -515,10 +517,10 @@ int64_t rows_carry_the_flow(const FlowProblem& prob, const BipartiteBlock& blk,
 // state it.
 bool columns_admit(const FlowProblem& prob, const BipartiteBlock& blk, int64_t nc,
                    int64_t min_upper, int64_t max_upper) {
-    if (static_cast<int64_t>(prob.arcs.size()) != nc) return false;
+    if (static_cast<int64_t>(prob.explicit_arcs.size()) != nc) return false;
 
     std::vector<bool> reaches_sink(static_cast<std::size_t>(nc), false);
-    for (const FlowArc& arc : prob.arcs) {
+    for (const FlowArc& arc : prob.explicit_arcs) {
         if (arc.head != FLOW_SINK) return false;
         const int64_t j = static_cast<int64_t>(arc.tail) - static_cast<int64_t>(blk.col_base);
         if (j < 0 || j >= nc) return false;

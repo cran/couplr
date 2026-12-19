@@ -254,10 +254,13 @@
 # pairing of its units, read exactly, with the distance it costs and the cut
 # its potentials give.
 .select_pairing <- function(ctx, sel) {
-  key <- paste(c(sel$left, 0L, sel$right), collapse = ",")
-  hit <- ctx$cache[[key]]
-  if (!is.null(hit)) {
-    return(hit)
+  units <- list(left = sort(as.integer(sel$left)), right = sort(as.integer(sel$right)))
+  key <- .select_key(units)
+  bucket <- ctx$cache[[key]]
+  for (entry in bucket) {
+    if (identical(entry$units, units)) {
+      return(entry$out)
+    }
   }
   fl <- .cardinality_flow(ctx$problem, ctx$index, edits = .select_pin(ctx$index, sel),
                           cost = ctx$cost, warm = ctx$warm)
@@ -272,8 +275,18 @@
     out$distance <- lap_exact_dot(fl$problem$arcs$cost[pair], fl$flow[pair])
     out$exact_duals <- .select_lift(ctx, sel, fl$exact_duals)
   }
-  ctx$cache[[key]] <- out
+  ctx$cache[[key]] <- c(bucket, list(list(units = units, out = out)))
   out
+}
+
+# The name of a selection's slot in the cache: its two sizes and, per side, a
+# sum of a multiplicative hash of its unit indices. Its length stays bounded at
+# any problem size; selections that share a name sit in one slot and are told
+# apart by their full unit lists.
+.select_key <- function(units) {
+  h <- function(i) sum((as.numeric(i) * 2654435761) %% 4294967291)
+  sprintf("%d:%d:%.0f:%.0f", length(units$left), length(units$right),
+          h(units$left), h(units$right))
 }
 
 # A pinned solve's pair potentials raised on the units outside the selection
@@ -286,11 +299,9 @@
   in_left <- seq_len(ctx$index$n_left) %in% sel$left
   in_right <- seq_len(ctx$index$n_right) %in% sel$right
   if (is.null(ctx$session)) {
-    lap_select_lift_dense(ctx$cost, ctx$index$cost_shift, in_left, in_right,
-                          duals$u, duals$v)
+    lap_select_lift_dense(ctx$cost, in_left, in_right, duals$u, duals$v)
   } else {
-    lap_pricing_lift(ctx$session, ctx$index$cost_shift, in_left, in_right,
-                     duals$u, duals$v)
+    lap_pricing_lift(ctx$session, in_left, in_right, duals$u, duals$v)
   }
 }
 
@@ -351,7 +362,7 @@
     cell <- which(.is_valid_cost(ctx$cost), arr.ind = TRUE)
     left <- as.integer(cell[, 1L])
     right <- as.integer(cell[, 2L])
-    cost <- as.numeric(ctx$cost[cell]) - index$cost_shift
+    cost <- as.numeric(ctx$cost[cell])
   } else {
     built <- .cardinality_current_index(ctx$index)
     left <- built$pair_left
@@ -388,6 +399,12 @@
   supply[[1L]] <- total
   supply[[2L]] <- -total
   repeat {
+    # The solve runs inside the search's budget; one the clock stops gives no
+    # cut.
+    remaining <- .cardinality_remaining(ctx$deadline)
+    if (remaining <= 0) {
+      return(NULL)
+    }
     n_pairs <- length(net$left)
     lower <- c(sup$a, sup$b, numeric(n_pairs))
     upper <- c(sup$a, sup$b, rep(total, n_pairs))
@@ -403,7 +420,7 @@
                              net$cost, tol = 1e-12, relax_eps = 1e-18,
                              max_augmentations = 0, return_potentials = TRUE,
                              warm_flow = warm_flow, warm_potential = warm_potential,
-                             time_limit = Inf)
+                             time_limit = remaining)
     if (!identical(solved$status, "optimal")) {
       return(NULL)
     }
@@ -421,11 +438,11 @@
       break
     }
     priced <- lap_pricing_price_exact(ctx$session, step$pair_u, step$pair_v,
-                                      index$cost_shift, index$gen$keep_per_row)
+                                      index$gen$keep_per_row)
     if (!length(priced$i)) {
       break
     }
-    added <- lap_pricing_cost(ctx$session, priced$i, priced$j) - index$cost_shift
+    added <- lap_pricing_cost(ctx$session, priced$i, priced$j)
     net$left <- c(net$left, as.integer(priced$i))
     net$right <- c(net$right, as.integer(priced$j))
     net$tail <- c(net$tail, net$node_left[priced$i])
@@ -458,6 +475,10 @@
              rep(Inf, cols$n - cols$n_left - cols$n_right))
   upper[cols$s[ctx$dead_left]] <- 0
   upper[cols$t[ctx$dead_right]] <- 0
+  # theta is a total distance over at most min(n_left, n_right) pairs, so it
+  # cannot fall below that many copies of the smallest negative distance.
+  floor_theta <- min(0, ctx$index$d_min) * min(ctx$index$n_left, ctx$index$n_right)
+  lower[[cols$theta]] <- floor_theta * (1 + 4 * .Machine$double.eps)
   integer <- c(rep(TRUE, cols$n_left + cols$n_right),
                rep(FALSE, cols$n - cols$n_left - cols$n_right))
   remaining_nodes <- ctx$node_limit - ctx$n_nodes
@@ -511,7 +532,7 @@
   # The largest matched sample with no moment row, solved exactly. It bounds
   # every tier, and when it already satisfies every moment row it is the
   # answer: the optimum of a relaxation that is feasible for the problem.
-  free <- .cardinality_flow(problem, index, cost = cost)
+  free <- .cardinality_flow(problem, index, cost = cost, time_limit = time_limit)
   index <- .cardinality_current_index(index)
   free_ok <- !.cardinality_no_flow(free$status) &&
     !identical(free$status, "interrupted")
@@ -663,8 +684,7 @@
       at <- .select_row_value(cut, x)
       if (at <= -1e-9 * max(1, abs(x[[cols$theta]]))) list(cut) else NULL
     }
-    shift <- k_star * index$cost_shift
-    t3 <- .select_tier(ctx, "distance", function(v) v + shift, c3,
+    t3 <- .select_tier(ctx, "distance", function(v) v, c3,
                        if (is.null(first_cut)) list() else list(first_cut),
                        oracle3, start, FALSE, separator = separator3)
     best <- .select_selection(t3$x, cols)
@@ -697,10 +717,12 @@
     identical(solution$status, "optimal") && best_possible <= n_pairs
   objective <- solution$objective
   # A lower bound on the network objective: the objective itself when the
-  # search settled, and otherwise the cardinality term alone, since every tier
-  # below it is non-negative.
+  # search settled, and otherwise the cardinality term, since the imbalance
+  # tiers are non-negative and the distance tier is at least as many copies of
+  # the smallest negative distance as there can be pairs.
   bound <- if (certified) objective else
-    index$tiers$penalty * (index$total_budget - best_possible)
+    index$tiers$penalty * (index$total_budget - best_possible) +
+      min(0, index$d_min) * min(index$n_left, index$n_right)
   structure(list(index = index,
                  solution = solution,
                  objective = objective,

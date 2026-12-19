@@ -45,7 +45,7 @@ test_that("a matching short of the units with partners has no certificate in eac
     expect_identical(g$n_pairs, 2L, info = mode)
     expect_equal(g$total_distance, 0.02 + 0.1, info = mode)
     expect_null(certificate(m))
-    expect_true(is.na(g$certified), info = mode)
+    expect_false(g$certified, info = mode)
   }
   # The implicit loop's witness is read in the caller's indices: left units 1
   # and 2 reach right unit 11 alone.
@@ -144,4 +144,20 @@ test_that("blocking with certify = TRUE is refused", {
   expect_error(match_couples(left, right, vars = "x", block_id = "b",
                              certify = TRUE),
                "one certificate per block")
+})
+
+test_that("a certificate that was declined is not reported as missing", {
+  set.seed(5)
+  left <- data.frame(id = 1:30, x = rnorm(30), y = rnorm(30))
+  right <- data.frame(id = 31:90, x = rnorm(60), y = rnorm(60))
+  for (mode in c("dense", "lazy", "implicit")) {
+    m <- match_couples(left, right, vars = c("x", "y"), memory_mode = mode,
+                       certify = FALSE)
+    expect_null(certificate(m))
+    expect_true(is.na(glance(m)$certified), info = mode)
+    expect_false(any(grepl("Certified optimal", capture.output(print(m)))),
+                 info = mode)
+  }
+  expect_true(glance(match_couples(left, right, vars = c("x", "y"),
+                                   memory_mode = "implicit"))$certified)
 })

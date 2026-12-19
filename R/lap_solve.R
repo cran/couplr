@@ -435,12 +435,15 @@ assignment <- function(cost, maximize = FALSE,
   .certify_result(out, cost, maximize)
 }
 
-# The certificate of a solve result, attached. A matching optimal to within the
-# tolerance but not exactly is one the solver's doubles stopped on with an
-# exactly negative improvement left below their rounding; it is made exactly
-# optimal and the certificate read on the repaired matching. A matching that
-# fails even the tolerance reading is suboptimal by more than rounding, and the
-# certificate reports it as it came.
+# The certificate of a solve result, attached. A matching without an exact
+# certificate whose total is within the relative tolerance of the optimum is
+# one the solver's doubles stopped on with an exactly negative improvement left
+# below their rounding; it is made exactly optimal and the certificate read on
+# the repaired matching. The test is on the certified bound relative to the
+# total, because the rounding of a solver's comparisons grows with the costs:
+# near 1e15 it is of order one, far above any absolute tolerance. A matching
+# further from the optimum than that is suboptimal by more than rounding, and
+# the certificate reports it as it came.
 .certify_result <- function(out, cost, maximize) {
   # A solver that returns no potentials is certified against optimal ones
   # computed here, and the result carries them as it would the solver's own.
@@ -450,7 +453,7 @@ assignment <- function(cost, maximize = FALSE,
     out$v <- duals$v
   }
   cert <- verify_assignment(out, cost, maximize = maximize)
-  if (isTRUE(cert$certified_optimal) && !isTRUE(cert$exact_certificate)) {
+  if (!isTRUE(cert$exact_certificate) && .within_rounding(cert)) {
     repaired <- .exact_assignment(out, cost, maximize)
     if (!identical(repaired$match, out$match)) {
       out <- repaired
@@ -459,6 +462,16 @@ assignment <- function(cost, maximize = FALSE,
   }
   out$certificate <- cert
   out
+}
+
+# Whether a certificate places its matching within the relative tolerance of
+# the optimum: certified at the tolerance, or with a proved bound on the excess
+# of at most the tolerance times the size of the total.
+.within_rounding <- function(cert) {
+  if (isTRUE(cert$certified_optimal)) return(TRUE)
+  bound <- cert$max_suboptimality
+  isTRUE(cert$primal_feasible) && !is.null(bound) && is.finite(bound) &&
+    bound <= cert$tolerance * max(1, abs(cert$primal_objective))
 }
 
 #' Solve a lazy_cost_spec (memory_mode = "lazy" backend for assignment())
@@ -863,7 +876,7 @@ print.summary.lap_solve_result <- function(x, ...) {
 #'   - `match`: Integer vector of length n with 1-based column indices
 #'   - `total_cost`: Total cost of the assignment
 #'
-#'   `summary()` returns a `summary.assignment_result` with the objective
+#'   `summary()` returns a `summary.lap_line_metric_result` with the objective
 #'   and the complete row-to-column assignment table.
 #'
 #' @examples
@@ -957,11 +970,22 @@ summary.lap_line_metric_result <- function(object, ...) {
                              column = object$match),
     objective = stats::setNames(objective, objective_label),
     status = object[["status"]]
-  ), class = "summary.assignment_result")
+  ), class = paste0("summary.", class(object)[[1L]]))
 }
 
+#' @method print summary.lap_line_metric_result
 #' @export
-print.summary.assignment_result <- function(x, ...) {
+print.summary.lap_line_metric_result <- function(x, ...) {
+  .print_assignment_summary(x)
+}
+
+#' @method print summary.bottleneck_result
+#' @export
+print.summary.bottleneck_result <- function(x, ...) {
+  .print_assignment_summary(x)
+}
+
+.print_assignment_summary <- function(x) {
   cat(x$title, "\n", sep = "")
   cat(names(x$objective), ": ", format(x$objective), "\n", sep = "")
   if (!is.null(x$status)) cat("Status:", x$status, "\n")
@@ -992,7 +1016,7 @@ print.summary.assignment_result <- function(x, ...) {
 #'     \item `bottleneck` - numeric scalar, the bottleneck (max/min edge) value
 #'     \item `status` - character scalar, e.g. `"optimal"`
 #'   }
-#'   `summary()` returns a `summary.assignment_result` with the bottleneck
+#'   `summary()` returns a `summary.bottleneck_result` with the bottleneck
 #'   value, status, and complete row-to-column assignment table.
 #'
 #' @details

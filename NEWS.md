@@ -1,3 +1,178 @@
+# couplr 2.1.2
+
+* `cardinality_match()` finishes the branch-and-bound node in progress when
+  the search reaches `node_limit`; since 2.1.0 a node that was still adding
+  cuts when the budget was reached went back among the open nodes, which could
+  report a weaker bound. The time limit still stops a node between its rounds.
+
+# couplr 2.1.1
+
+## Classes
+
+* Each matching class has its own `tidy()` method returning its table of
+  matched units (pairs, groups, or matched units with their stratum or
+  subclass). `couplr_result` is documented as the virtual parent class that
+  holds the methods the four matching classes share; `?couplr_result` lists
+  the methods of each class.
+* `summary()` of `lap_solve_line_metric()` and `bottleneck_assignment()`
+  results returns an object of class `summary.lap_line_metric_result` or
+  `summary.bottleneck_result`, named after the result it summarises, in
+  place of the shared `summary.assignment_result`, which named no result
+  class.
+* The internal flow solver returns a plain list; `?verify_flow` describes
+  `x` and `problem` by their elements.
+
+# couplr 2.1.0
+
+## Cardinality matching
+
+* `cardinality_match()` takes `block_id`, the name of a grouping column in
+  both data frames: pairs form only between units of the same group. The
+  restriction enters the flow, branch-and-bound and heuristic engines, dense
+  and implicit, as a caliper of width 1/2 on integer group codes, so the
+  certificate's Hall rows account for it as for any caliper.
+
+* The balance network of `cardinality_match()` carries every pair at its
+  distance as given. It used to subtract the smallest distance first, in
+  double precision, which could round two distances one ulp apart to the same
+  arc cost, so that a certified selection was optimal for the rounded costs
+  and not always for the distances themselves; the reported pair distances
+  were off in the last digits for the same reason. The fine-balance and the
+  moment searches both read the original distances now, and negative
+  distances are handled by the solver's starting potentials.
+
+* **`cardinality_match()` with moment constraints no longer stops on large
+  samples.** Its search cached each pinned solve under a name built from the
+  indices of every selected unit, and R refuses names longer than 10,000
+  bytes, so a search whose sample held more than about 2,000 units stopped
+  with "variable names are limited to 10000 bytes". The cache name is now a
+  fixed-length hash of the selection, and selections that share one are
+  told apart by their unit lists. Found by the benchmark of moment-balanced
+  designs at 5,000 units and more.
+
+* **The moment search of `cardinality_match()` keeps to `time_limit`.** The
+  clock was read only between branch-and-bound nodes, and neither the
+  opening relaxation nor the transportation solves behind the distance cuts
+  were bounded by it, so one root node could run far past the limit (411 s
+  against 300 s at 10,000 units). The clock is now read between the rounds
+  of a node, a node stopped there stays open with the bound proved for it,
+  and every solve inside the search runs on what remains of the budget.
+  Building the network and pairing the returned sample come on top of the
+  limit. A search whose opening relaxation alone outlasts the limit now
+  returns no pairs; set `time_limit = Inf` and bound the search with
+  `node_limit` for such problems.
+
+## Certificates
+
+* **`potentials()` of an implicit-mode result returns the potentials its
+  certificate was decided on.** When the exact check recovered potentials
+  from the matching, the result kept the potentials of the last restricted
+  master, which could violate dual feasibility on pairs outside the stored
+  set although the matching was certified. Passed back to
+  `verify_assignment()`, they reported a certified matching as not
+  certified. The result now carries the recovered potentials as doubles.
+
+* **Optimal matchings on costs of large magnitude receive an exact
+  certificate.** Exact potentials were recovered from the matching only when
+  the solver's potentials passed the conditions within the absolute tolerance
+  of 1e-9, and a double cannot hold an optimal potential that closely once
+  the costs are large: at costs near 1e15 one unit in the last place is
+  0.125. On costs of the form `a * 1e15 + runif()`, 566 of 1,200 optimal
+  solves came back not certified. The recovery, and the exact improvement
+  step of a certified solve, now take the tolerance relative to the largest
+  potential and to the total, and all 1,200 are certified exactly.
+  Potentials further from optimal than that still certify nothing.
+
+* A certified flow prints a duality gap of 0. `print()` and `summary()` of an
+  exact `flow_certificate` showed the difference of the two objectives as
+  computed in double precision, which could differ from zero by rounding
+  beside "optimal (exact arithmetic)". `glance()` of an exact certificate
+  reports the gap as 0 as well.
+
+* `summary()` of a certificate that holds within the tolerance says so on its
+  `certified_optimal` line, "TRUE (within tolerance 1e-09)".
+
+* **A requested certificate that could not be given is reported as not
+  certified.** When `match_couples()` is asked for a certificate and not
+  every unit with an admissible partner can be matched, the result has no
+  certificate; `glance()` returned `certified = NA` for it and `print()` did
+  not mention it. `glance()` now returns `FALSE` and `print()` shows
+  "Certified optimal: no". Without a request the entry stays `NA`.
+
+* The first line of a printed `assignment_certificate` or `flow_certificate`
+  separates a proof from a check within tolerance: "optimal (exact
+  arithmetic)" or "not certified (exact arithmetic)", and "conditions hold
+  within tolerance 1e-09" or "not certified (tolerance 1e-09)".
+
+## Assignment results
+
+* `as.data.frame()`, `tidy()` and `glance()` have methods for the results of
+  `assignment()` and `lap_solve()`: the matched rows with their columns, and
+  one row with status, total cost, number of matched rows, method and
+  whether the result is certified.
+
+* **The total of a solver added with `register_lap_solver()` is computed from
+  its matching.** A `total_cost` returned by a registered function was
+  reported as it came, so a solver that returned a wrong total had it printed
+  beside a matching with another total. The total is now always the sum of
+  the costs of the returned matching.
+
+* A problem without a feasible matching stops with the same message in every
+  solver, "No feasible matching exists given forbidden edges"; six solvers
+  reported it as "Chosen forbidden edge".
+
+## Memory
+
+* **Implicit mode stores a pair as a column index and a cost.** The flow
+  network kept every stored pair as a full arc (tail, head, bounds, cost)
+  with a copy of its row and column, and each solve built a residual graph
+  with two more entries per pair. Pairs now live in one per-row store, the
+  flow on them is a byte per pair, and the solver reads the residual graph
+  of the pair arcs from that store and from a list of the pairs that carry
+  flow. On the NHANES smokers against never-smokers problem (5,249 by
+  15,122, 441,155 stored pairs, Windows) the peak working set of the solve
+  fell from 62 MB to 19 MB above its start, and what stays allocated between
+  rounds is about 19 bytes per stored pair. The re-seeding round no longer
+  holds its per-row lists while the candidate set grows, and new pairs join
+  the store without an intermediate copy.
+* Where several matchings are optimal, implicit mode can return a different
+  one of them than 2.0.0: new pairs now join their row in column order
+  rather than the end of the store, which changes the order ties are met in.
+
+## Plots
+
+* `plot()` of a `balance_diagnostics` object draws the Love plot without a
+  title by default and labels its axis "Standardized mean difference"; `main`
+  and `xlab` set a title and another axis label. Variable names and legend
+  are drawn at full text size, the legend sits below the axis instead of over
+  the data, the left margin is sized to the longest variable name, and the
+  x-axis range comes from the plotted differences and the threshold lines
+  instead of mirroring the largest difference. The legend lists the points
+  beyond the threshold under the key "after, beyond" followed by the
+  threshold.
+* `plot()` of a `couplr_path` labels the swept restriction in words, draws
+  certified points filled and points without a certificate open, and writes
+  the axis values horizontally. Its legend is drawn at full text size,
+  centred above the two panels instead of inside the left one, and the
+  margins are narrower.
+
+## Documentation
+
+* The help of `match_couples()` states what a distance function receives
+  (the covariate matrices after `scale` and `weights`), that a pair for
+  which it returns `NA`, `NaN` or `Inf` is not admissible, and that
+  `certify = TRUE` is not available with `block_id`.
+
+* `balance_table()`, `diagnose_distance_matrix()` and
+  `preprocess_matching_vars()` have examples. The `lap_solvers()` example
+  can be run more than once in a session, and its help says which
+  orientation `assignment()` transposes. The `x` argument of
+  `verify_assignment()` and `verify_flow()` is described for the verifier and
+  for `print()`.
+* `?cardinality_match` no longer says that ties can change the search
+  order across platforms; the selection search is compiled without fused
+  multiply-add since 2.0.0.
+
 # couplr 2.0.0
 
 ## Classes and methods

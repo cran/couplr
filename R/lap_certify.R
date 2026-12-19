@@ -79,15 +79,21 @@
 #' exact. Optimal duals are sums and differences of cost entries, and a double
 #' often cannot hold one: on computed costs such as Euclidean or Mahalanobis
 #' distances the solver's potentials miss exact tightness on some matched arc
-#' by a unit in the last place. When the duals given pass the numerical
-#' reading but not the exact one, exact potentials are recovered from the
-#' matching itself, as shortest-path distances over the cost entries held in
-#' exact multi-component arithmetic (Shewchuk 1997), and the conditions are
-#' decided on those. A matching that is not optimal has no such potentials, so
-#' the recovery cannot certify one; it finds the improving cycle or path
-#' instead, and the numerical reading stands. Duals that fail even the
-#' numerical reading certify nothing, and the check fails on them. The
+#' by a unit in the last place, which on costs of large magnitude is more than
+#' any fixed tolerance. When the duals given miss the exact reading by no more
+#' than the tolerance times the largest potential, exact potentials are
+#' recovered from the matching itself, as shortest-path distances over the
+#' cost entries held in exact multi-component arithmetic (Shewchuk 1997), and
+#' the conditions are decided on those; `exact_duals_source` says which
+#' potentials decided the certificate. A matching that is not optimal has no
+#' such potentials, so the recovery cannot certify one; it finds the improving
+#' cycle or path instead, and the numerical reading stands. Duals further
+#' from optimal than that certify nothing, and the check fails on them. The
 #' recovery costs one pass over the admissible pairs.
+#'
+#' The check needs a total cost that double precision can hold. A matching
+#' whose total overflows, which takes costs near `1e308`, is reported as not
+#' certified, with its objectives `NaN`.
 #'
 #' Exact potentials generally do not fit in one double each, so they are
 #' returned as `exact_u` and `exact_v`, matrices with one row per potential
@@ -109,7 +115,8 @@
 #'
 #' @param x A `lap_solve_result` (from [assignment()]), an
 #'   `assignment_duals_result` (from [assignment_duals()]), or an integer vector
-#'   of assigned columns per row with `0` for unmatched.
+#'   of assigned columns per row with `0` for unmatched. For `print()`, the
+#'   `assignment_certificate` `verify_assignment()` returns.
 #' @param cost Numeric cost matrix the assignment was computed on, or a lazy
 #'   cost specification from [compute_distances()]. Required unless `x` already
 #'   carries one.
@@ -332,6 +339,19 @@ verify_assignment <- function(x, cost = NULL, duals = NULL,
        transposed = transposed, lazy = lazy, n = n, m = m)
 }
 
+# The recovered potentials of an exact certificate as doubles, or NULL when
+# the certificate was not decided on recovered potentials. `exact_u` and
+# `exact_v` hold each potential as an expansion, one row per potential, and
+# the double nearest to a potential is the sum of its row.
+.recovered_duals <- function(certificate) {
+  if (is.null(certificate) ||
+      !identical(certificate$exact_duals_source, "recovered") ||
+      is.null(certificate$exact_u) || is.null(certificate$exact_v)) {
+    return(NULL)
+  }
+  list(u = rowSums(certificate$exact_u), v = rowSums(certificate$exact_v))
+}
+
 # A complete matching made exactly optimal on `cost`. The solvers compare
 # doubles, and on costs whose differences sit below their rounding a solver can
 # return a matching that an alternating cycle or path of exactly negative cost
@@ -466,17 +486,13 @@ verify_assignment <- function(x, cost = NULL, duals = NULL,
   report
 }
 
-#' @param x An `assignment_certificate` object.
 #' @param ... Ignored.
 #' @return Invisibly returns `x`.
 #' @export
 #' @method print assignment_certificate
 #' @rdname verify_assignment
 print.assignment_certificate <- function(x, ...) {
-  verdict <- if (isTRUE(x$certified_optimal)) "optimal" else "not certified"
-  arith <- if (identical(x$arithmetic, "exact")) "exact arithmetic" else
-    sprintf("tolerance %.0e", x$tolerance)
-  cat(sprintf("Assignment certificate: %s (%s)\n", verdict, arith))
+  cat("Assignment certificate:", .certificate_verdict(x), "\n")
   if (!is.null(x$scope)) cat("  over", .scope_text(x$scope), "\n")
   cat(sprintf("  cost %.10g, lower bound %.10g, max suboptimality %s\n",
               x$primal_objective, x$dual_objective,
@@ -530,7 +546,7 @@ print.summary.assignment_certificate <- function(x, ...) {
   } else {
     cat(sprintf("  max_suboptimality        %.6e\n", x$max_suboptimality))
   }
-  cat(sprintf("  certified_optimal        %s\n", flag(x$certified_optimal)))
+  cat(.certified_line(x))
   if (identical(x$arithmetic, "exact")) {
     cat(sprintf("  arithmetic               exact, no tolerance (%s potentials)\n",
                 if (is.null(x$exact_duals_source)) "solver"

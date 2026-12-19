@@ -220,7 +220,7 @@ print.couplr_flow_problem <- function(x, ...) {
                         time_limit = as.numeric(time_limit))
   res$status <- .validate_status(res$status)
   res$problem <- problem
-  structure(res, class = "flow_solve_result")
+  res
 }
 
 # The solver compares doubles and stops within its tolerance of the optimum,
@@ -327,7 +327,7 @@ print.couplr_flow_problem <- function(x, ...) {
 #' potentials are of order 1 is checked against `tol` itself. The widest
 #' tolerance any comparison used is reported as `dual_tolerance`.
 #'
-#' The check needs potentials. If `x` carries them, as a solve result does,
+#' The check needs potentials. If `x` is a list with element `potential`,
 #' they are used. Otherwise they are obtained by solving `problem`, which costs
 #' a second solve. Either way they are verified, not trusted: an arc priced
 #' below the tolerance makes the verification fail rather than pass.
@@ -335,12 +335,13 @@ print.couplr_flow_problem <- function(x, ...) {
 #' Optimal potentials are shared by all optimal solutions of a linear program,
 #' so a flow from one solver can be certified against potentials from another.
 #'
-#' @param x A `flow_solve_result`, or a numeric vector giving the flow on each
-#'   arc in the order the arcs are listed.
-#' @param problem The flow problem the flow belongs to: a `couplr_flow_problem`
-#'   or a list with elements `n_nodes`, `supply` and `arcs`, where `arcs` is a
-#'   data frame with columns `tail`, `head`, `lower`, `upper` and `cost` and
-#'   node ids run from 1. Required unless `x` already carries one.
+#' @param x A numeric vector giving the flow on each arc in the order the arcs
+#'   are listed, or a list with element `flow` and, optionally, `potential`
+#'   and `problem`. For `print()`, the
+#'   `flow_certificate` `verify_flow()` returns.
+#' @param problem The flow problem the flow belongs to: a list with elements
+#'   `n_nodes`, `supply` and `arcs`, where `arcs` is a data frame with columns
+#'   `tail`, `head`, `lower`, `upper` and `cost` and node ids run from 1. Required unless `x` already carries one.
 #' @param potential Optional numeric vector of node potentials, one per node.
 #'   Overrides any potentials on `x`. It may also be a matrix with one row per
 #'   node, as `exact_potential` is, in which case each potential is the exact
@@ -463,20 +464,16 @@ verify_flow <- function(x, problem = NULL, potential = NULL, tol = 1e-9,
   .new_flow_certificate(report, tol)
 }
 
-#' @param x A `flow_certificate` object.
 #' @param ... Ignored.
 #' @return Invisibly returns `x`.
 #' @export
 #' @method print flow_certificate
 #' @rdname verify_flow
 print.flow_certificate <- function(x, ...) {
-  verdict <- if (isTRUE(x$certified_optimal)) "optimal" else "not certified"
-  arith <- if (identical(x$arithmetic, "exact")) "exact arithmetic" else
-    sprintf("tolerance %.0e", x$tolerance)
-  cat(sprintf("Flow certificate: %s (%s)\n", verdict, arith))
+  cat("Flow certificate:", .certificate_verdict(x), "\n")
   cat(sprintf("  cost %.10g, lower bound %.10g, duality gap %s\n",
               x$primal_objective, x$dual_objective,
-              format(x$duality_gap, digits = 4)))
+              format(.certificate_gap(x), digits = 4)))
   failed <- c("primal feasibility", "dual feasibility",
               "complementary slackness")[!c(isTRUE(x$primal_feasible),
                                            isTRUE(x$dual_feasible),
@@ -506,8 +503,12 @@ print.summary.flow_certificate <- function(x, ...) {
   cat(sprintf("  dual_feasible            %s\n", flag(x$dual_feasible)))
   cat(sprintf("  complementary_slackness  %s   (%.0f violating arc(s))\n",
               flag(x$complementary_slackness), x$n_cs_violations))
-  cat(sprintf("  duality_gap              %.6e\n", x$duality_gap))
-  cat(sprintf("  certified_optimal        %s\n", flag(x$certified_optimal)))
+  if (identical(x$arithmetic, "exact") && isTRUE(x$certified_optimal)) {
+    cat("  duality_gap              0 (exact)\n")
+  } else {
+    cat(sprintf("  duality_gap              %.6e\n", x$duality_gap))
+  }
+  cat(.certified_line(x))
   if (identical(x$arithmetic, "exact")) {
     cat(sprintf("  arithmetic               exact, no tolerance (%s potentials)\n\n",
                 if (is.null(x$exact_potentials_source)) "solver"
